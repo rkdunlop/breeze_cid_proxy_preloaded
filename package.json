@@ -1,10 +1,13 @@
 {
   "name": "breeze-cid-proxy",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Breeze CID Proxy with preload and caching",
   "main": "app.js",
   "scripts": {
-    "start": "node app.js"
+    "start": "node app.js",
+    "test": "node --test test/*.test.js",
+    "test:core": "node --test test/core.test.js",
+    "lint": "eslint app.js lib test ecosystem.config.js"
   },
   "dependencies": {
     "axios": "^1.6.0",
@@ -19,5 +22,8 @@
     "eslint-plugin-prettier": "^5.5.4",
     "globals": "^16.5.0",
     "prettier": "^3.7.4"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

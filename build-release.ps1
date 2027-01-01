@@ -1,29 +1,26 @@
-param(
-    [string]$Version = "dev"
-)
-
+param([string]$Version = "1.1.0")
 $ErrorActionPreference = "Stop"
-
-$ReleaseName = "breeze-cid-proxy-$Version"
-$ReleaseDir = "dist/$ReleaseName"
-$ZipPath = "dist/$ReleaseName.zip"
-
-Write-Host "Building Release $ReleaseName"
-
-#Clean dist
-Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Invalid release version" }
+$Root = $PSScriptRoot
+$Package = Get-Content (Join-Path $Root "package.json") -Raw | ConvertFrom-Json
+$Lock = Get-Content (Join-Path $Root "package-lock.json") -Raw | ConvertFrom-Json
+if ($Package.version -ne $Version -or $Lock.version -ne $Version) { throw "Version mismatch" }
+$Dist = Join-Path $Root "dist"
+$Name = "breeze-cid-proxy-$Version"
+$ReleaseDir = Join-Path $Dist $Name
+$ZipPath = Join-Path $Dist "$Name.zip"
+if (Test-Path $ReleaseDir) { throw "Release directory already exists; choose a clean output location" }
+if (Test-Path $ZipPath) { throw "Release ZIP already exists; do not overwrite" }
 New-Item -ItemType Directory -Path $ReleaseDir | Out-Null
-
-#Copy Required Items
-Copy-Item app.js $ReleaseDir
-Copy-Item .\package.json $ReleaseDir
-Copy-Item .\package-lock.json $ReleaseDir
-Copy-Item .\ecosystem.config.js $ReleaseDir
-Copy-Item .\.env.example $ReleaseDir
-Copy-Item -Recurse .\lib $ReleaseDir
-
-# Create Zip
-Compress-Archive -Path $ReleaseDir\* -DestinationPath $ZipPath -Force
-
-Write-Host "Release created:"
-Write-Host "$ZipPath"
+$Files = @('app.js','package.json','package-lock.json','ecosystem.config.js','.env.example','README.md','CHANGELOG.md')
+foreach ($File in $Files) { Copy-Item -LiteralPath (Join-Path $Root $File) -Destination $ReleaseDir }
+New-Item -ItemType Directory -Path (Join-Path $ReleaseDir 'lib') | Out-Null
+foreach ($File in @('cache.js','snapshotStore.js','config.js','breezeClient.js','logger.js','refreshService.js')) {
+    Copy-Item -LiteralPath (Join-Path $Root "lib/$File") -Destination (Join-Path $ReleaseDir 'lib')
+}
+# ZipFile includes dotfiles consistently and doesn't require wildcard expansion.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($ReleaseDir, $ZipPath)
+$Sha = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+"$Sha  $Name.zip" | Set-Content -LiteralPath "$ZipPath.sha256" -Encoding ascii
+Write-Host "Release: $ZipPath"

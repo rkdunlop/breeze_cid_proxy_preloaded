@@ -1,0 +1,38 @@
+name: Maintenance validation
+on:
+  pull_request:
+  push:
+    branches: ['release/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22', '24']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Runtime dependency advisory audit
+        run: npm audit --omit=dev --audit-level=high
+      - name: Verify Windows release archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./build-release.ps1 -Version 1.1.0
+          Expand-Archive dist/breeze-cid-proxy-1.1.0.zip dist/verify
+          $Expected = @('app.js','package.json','package-lock.json','ecosystem.config.js','.env.example','README.md','CHANGELOG.md','lib/cache.js','lib/snapshotStore.js','lib/config.js','lib/breezeClient.js','lib/logger.js','lib/refreshService.js')
+          $Actual = Get-ChildItem dist/verify -Recurse -Force -File | ForEach-Object { [IO.Path]::GetRelativePath((Resolve-Path dist/verify).Path, $_.FullName).Replace('\','/') }
+          if (Compare-Object $Expected $Actual) { throw 'Unexpected archive manifest' }
+          Push-Location dist/verify
+          try { npm ci --omit=dev; if ($LASTEXITCODE -ne 0) { throw 'Production npm ci failed' } }
+          finally { Pop-Location }

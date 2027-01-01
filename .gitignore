@@ -54,3 +54,8 @@ build/
 # macOS and Windows junk
 ehthumbs.db
 Icon?
+
+# Runtime snapshots and secure local configuration
+cache.json.*
+*.tmp-*
+!.env.example
