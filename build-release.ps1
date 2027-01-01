@@ -2,9 +2,15 @@ param([string]$Version = "1.1.0")
 $ErrorActionPreference = "Stop"
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Invalid release version" }
 $Root = $PSScriptRoot
-$Package = Get-Content (Join-Path $Root "package.json") -Raw | ConvertFrom-Json
-$Lock = Get-Content (Join-Path $Root "package-lock.json") -Raw | ConvertFrom-Json
-if ($Package.version -ne $Version -or $Lock.version -ne $Version) { throw "Version mismatch" }
+# npm's lockfile uses an empty string as the root package key. Node parses that
+# correctly on both Windows PowerShell 5.1 and PowerShell 7.
+$PackageVersion = & node -p "require(process.argv[1]).version" (Join-Path $Root "package.json")
+if ($LASTEXITCODE -ne 0) { throw "Unable to read package.json" }
+$LockVersion = & node -p "require(process.argv[1]).version" (Join-Path $Root "package-lock.json")
+if ($LASTEXITCODE -ne 0) { throw "Unable to read package-lock.json" }
+$LockRootVersion = & node -p "require(process.argv[1]).packages[''].version" (Join-Path $Root "package-lock.json")
+if ($LASTEXITCODE -ne 0) { throw "Unable to read root package in package-lock.json" }
+if ($PackageVersion -ne $Version -or $LockVersion -ne $Version -or $LockRootVersion -ne $Version) { throw "Version mismatch" }
 $Dist = Join-Path $Root "dist"
 $Name = "breeze-cid-proxy-$Version"
 $ReleaseDir = Join-Path $Dist $Name
