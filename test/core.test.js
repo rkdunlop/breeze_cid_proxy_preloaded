@@ -35,7 +35,7 @@ test('deduplication, global count and legacy collision precedence',()=>{
   const p=person();p.details.details.home='(631) 555-0100';
   const s=candidate([p,person('Second')],base);
   assert.equal(s.entries[key].name,'Second Person');
-  assert.deepEqual(s.counts,{people:2,assignments:2,collisions:1,unique:1});
+  assert.deepEqual(s.counts,{people:2,assignments:2,collisions:1,unique:1,skippedInvalidPhoneFields:0});
   assert(Object.isFrozen(s.entries));
 });
 test('malformed, empty and shrink candidates fail atomically',()=>{
@@ -180,4 +180,35 @@ test('disk retry persists the same snapshot without another API request',async()
 test('backup restore with no live refresh is conservative about unknown numbers',async()=>{
   const f=fixture({store:{load:async()=>({snapshot:candidate([person()],base),source:'backup',primaryInvalid:true}),save:async()=>{}}});
   await f.service.restore();assert.equal(f.service.lookup(key).outcome,'hit');assert.equal(f.service.lookup(other).outcome,'unavailable');
+});
+
+test('malformed phone strings are skipped and other valid contact fields survive',()=>{
+  const a=person();a.details.details.home='---';a.details.details.work='631-555-0102 ext 12345';
+  const b=person('Other','6315550101');b.details.details.home='( )';
+  const c=person('Placeholder','');c.details.details.home='-';c.details.details.work='...';
+  const s=candidate([a,b,c],base);
+  assert.deepEqual(s.counts,{people:3,assignments:2,collisions:0,unique:2,skippedInvalidPhoneFields:5});
+  assert.equal(s.entries[key].name,'Synthetic Person');
+  assert.equal(s.entries[other].name,'Other Person');
+  assert.equal(s.entries['631555010212345'],undefined);
+});
+test('unexpected phone field types remain invalid payloads',()=>{
+  for(const raw of [true,{},[],NaN,-1,1.5]){
+    const p=person();p.details.details.home=raw;
+    assert.throws(()=>candidate([p],base),/INVALID_PAYLOAD/);
+  }
+});
+test('skipped malformed phones cannot bypass empty or shrink safeguards',()=>{
+  const p=person('Placeholder','---');
+  assert.throws(()=>candidate([p],base),/EMPTY/);
+  assert.throws(()=>candidate([p,person()],base,10),/SHRINK_GUARD/);
+});
+test('refresh logs count skipped fields without printing malformed values',async()=>{
+  const f=fixture();const p=person();p.details.details.work='synthetic private value';
+  f.setFetch(async()=>[p]);
+  const r=await f.service.refresh();
+  assert.equal(r.skippedInvalidPhoneFields,1);
+  const log=f.logs.find(x=>x[1]==='refresh_complete');
+  assert.equal(log[2].skippedInvalidPhoneFields,1);
+  assert(!JSON.stringify(f.logs).includes('synthetic private value'));
 });
