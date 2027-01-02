@@ -1,0 +1,32 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+const {createApp}=require('../app');
+const {createService}=require('../lib/refreshService');
+const {HOUR}=require('../lib/cache');
+test('actual Express HTTP contract, admin routes and privacy',async(t)=>{
+  const token='synthetic-token-'.padEnd(40,'x');
+  const logs=[];let offline=false;
+  const settings={adminToken:token,enableCacheInspection:false,refreshMs:6*HOUR,freshMs:6.25*HOUR,maxAgeMs:24*HOUR,shrinkFraction:.25};
+  const service=createService({settings,store:{load:async()=>({snapshot:null}),save:async()=>{}},
+    fetchPeople:async()=>{if(offline)throw Error(token);return [{first_name:'Synthetic',last_name:'Person',details:{details:{mobile:'6315550100'}}}];}});
+  const app=createApp({service,settings,log:(...x)=>logs.push(x)});
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');t.after(async()=>{await service.stop();await new Promise(r=>server.close(r));});
+  const url='http://127.0.0.1:'+server.address().port;
+  const get=(p,o)=>fetch(url+p,o);
+  assert.equal((await get('/ready')).status,503);
+  let r=await get('/lookup/6315550100');assert.equal(r.status,503);
+  await service.refresh();
+  r=await get('/lookup/6315550100');assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/^text\/plain/);assert.equal(await r.text(),'Synthetic Person');
+  r=await get('/lookup/6315550101');assert.equal(r.status,404);assert.deepEqual(await r.json(),{error:'No match found'});
+  assert.equal((await get('/lookup/abc')).status,400);
+  assert.equal((await get('/lookup/%ZZ')).status,400);
+  assert.equal((await get('/cache',{headers:{Authorization:'Bearer '+token}})).status,404);
+  assert.equal((await get('/refresh',{method:'POST'})).status,401);
+  offline=true;r=await get('/refresh',{method:'POST',headers:{Authorization:'Bearer '+token}});assert.equal(r.status,503);
+  r=await get('/lookup/6315550101');assert.equal(r.status,503);assert.notDeepEqual(await r.json(),{error:'No match found'});
+  assert.equal((await get('/lookup/6315550100')).status,200);
+  const h=await (await get('/health')).json();assert.equal(h.status,'degraded');assert.equal(h.lookup.hit,2);assert.equal(h.lookup.miss,1);assert.equal(h.lookup.invalid,2);assert.equal(h.lookup.unavailable,2);
+  assert(!JSON.stringify(logs).includes('6315550100'));assert(!JSON.stringify(logs).includes('Synthetic Person'));assert(!JSON.stringify(logs).includes(token));
+});
